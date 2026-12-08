@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Yattaminas Wearable AR</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#101114;color:#edeef1}
+*{box-sizing:border-box}body{margin:0}main{max-width:1040px;margin:auto;padding:24px}
+h1{font-size:clamp(2rem,7vw,4rem);letter-spacing:-.07em;margin:0 0 16px}
+.stage{position:relative;background:#191b21;border:1px solid #3b3e49;border-radius:18px;overflow:hidden;aspect-ratio:16/10}
+video,canvas{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+#art{position:absolute;left:0;top:0;transform-origin:center;pointer-events:none}
+output{position:absolute;left:12px;top:12px;background:#111e;border-radius:6px;padding:8px 10px;font:14px monospace}
+.controls{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}button,.upload{font:inherit;color:inherit;border:1px solid #414650;background:#20232c;border-radius:8px;padding:10px 13px;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid #6ff9f3}#camera{background:#6ff9f3;color:#071619;border-color:transparent;font-weight:700}
+.upload input{max-width:220px;margin-left:6px}p{line-height:1.5;color:#c7c9d1}
+#swatches{display:flex;gap:24px;margin:14px 0}.chip{width:24mm;height:24mm;border:1mm solid #080808;display:grid;place-items:center;color:#000;font:bold 16px system-ui}.top{background:#fc00df}.bottom{background:#27ed00}
+#swatches,.chip{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+@media print{body{background:white;color:black}main>*{display:none!important}main #swatches{display:flex!important}.chip{color:transparent}}
+</style>
+<main>
+<h1>YATTAMINAS / AR</h1>
+<div class="stage">
+<video playsinline muted></video>
+<canvas aria-label="Animated lettering preview"></canvas>
+<img id="art" alt="" hidden>
+<output aria-live="polite">Demo · simulated pant leg</output>
+</div>
+<div class="controls">
+<button id="camera">Start camera</button><button id="demo">Demo</button>
+<button id="print">Print markers</button><button id="reset" hidden>Restore demo lettering</button>
+</div>
+<div class="controls">
+<label class="upload">Import lettering <input type="file" accept="image/png,image/gif,image/webp"></label>
+<label class="upload"><input type="checkbox" id="motion"> Reduce motion</label>
+</div>
+<p>Attach the pink marker near the top of the print and the green marker near the bottom, both on the same pant leg. Keep both in frame. The lettering follows the line between them. Use solid matte color stickers if your printer dulls the colors.</p>
+<div id="swatches" aria-label="Printable tracking markers"><span class="chip top">TOP</span><span class="chip bottom">BOTTOM</span></div>
+<p>For custom artwork, use a transparent PNG, GIF or WebP with the word running left to right and tightly cropped. The prototype rotates it down the leg. The camera requires HTTPS or localhost. Camera frames and imported artwork stay on the device.</p>
+<details><summary>Local camera setup on a Mac</summary><p>In Terminal, change to the folder containing this file and run <code>python3 -m http.server 8000 --bind 127.0.0.1</code>. Open <a href="http://localhost:8000/Yattaminas-AR.html">the localhost prototype</a> in your browser. For a phone test, serve this same HTML file over HTTPS and open it in Safari or Chrome.</p></details>
+</main>
+<script>
+"use strict";
+const video = document.querySelector("video");
+const canvas = document.querySelector("canvas");
+const ctx = canvas.getContext("2d");
+const sample = document.createElement("canvas");
+const scan = sample.getContext("2d", {willReadFrequently:true});
+const artLayer = document.querySelector("#art");
+const status = document.querySelector("output");
+const camera = document.querySelector("#camera");
+const motion = document.querySelector("#motion");
+const upload = document.querySelector('input[type="file"]');
+const reset = document.querySelector("#reset");
+motion.checked = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let mode = "demo", stream, request = 0, anchor, lastSeen = 0, lastScan = -100;
+let art, artUrl, pendingUrl;
+function say(message) {
+  if (status.textContent !== message) status.textContent = message;
+}
+function stopCamera() {
+  request++;
+  stream?.getTracks().forEach(track => track.stop());
+  stream = undefined;
+  video.srcObject = null;
+  anchor = undefined;
+  camera.textContent = "Start camera";
+}
+function demo(message = "Demo · simulated pant leg") {
+  stopCamera();
+  mode = "demo";
+  say(message);
+}
+camera.onclick = async () => {
+  if (mode === "live" || mode === "loading") { demo(); return; }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    say("Open in a browser over HTTPS or localhost to use the camera.");
+    return;
+  }
+  const current = ++request;
+  mode = "loading";
+  camera.textContent = "Cancel";
+  say("Waiting for camera permission…");
+  try {
+    const granted = await navigator.mediaDevices.getUserMedia({
+      video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}},audio:false
+    });
+    if (current !== request) { granted.getTracks().forEach(track => track.stop()); return; }
+    stream = granted;
+    granted.getVideoTracks()[0].addEventListener("ended", () => {
+      if (current === request) demo("Camera disconnected · demo active");
+    });
+    video.srcObject = granted;
+    await video.play();
+    if (current !== request) return;
+    mode = "live";
+    camera.textContent = "Stop camera";
+    say("Searching for both markers…");
+  } catch {
+    if (current === request) demo("Camera unavailable · check browser permissions");
+  }
+};
+document.querySelector("#demo").onclick = () => demo();
+document.querySelector("#print").onclick = () => window.print();
+window.addEventListener("pagehide", () => demo());
+function clearArt() {
+  if (artUrl) URL.revokeObjectURL(artUrl);
+  if (pendingUrl) URL.revokeObjectURL(pendingUrl);
+  art = artUrl = pendingUrl = undefined;
+  artLayer.removeAttribute("src");
+  upload.value = "";
+  reset.hidden = true;
+}
+reset.onclick = clearArt;
+upload.onchange = () => {
+  const file = upload.files[0];
+  if (!file) return;
+  if (!["image/png","image/gif","image/webp"].includes(file.type)) {
+    alert("Choose a transparent PNG, GIF or WebP."); return;
+  }
+  if (pendingUrl) URL.revokeObjectURL(pendingUrl);
+  const url = pendingUrl = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    if (pendingUrl !== url) return;
+    if (artUrl) URL.revokeObjectURL(artUrl);
+    art = img;
+    artLayer.src = url;
+    artUrl = url;
+    pendingUrl = undefined;
+    reset.hidden = false;
+  };
+  img.onerror = () => {
+    if (pendingUrl !== url) return;
+    URL.revokeObjectURL(url);
+    pendingUrl = undefined;
+    upload.value = "";
+    alert("The browser could not open this image.");
+  };
+  img.src = url;
+};
+function markerPair(data, width, height) {
+  const mask = new Uint8Array(width * height);
+  for (let i = 0; i < mask.length; i++) {
+    const [r,g,b] = [data[i*4],data[i*4+1],data[i*4+2]];
+    if (r > 105 && b > 82 && r-g > 48 && b-g > 32) mask[i] = 1;
+    else if (g > 100 && g-r > 43 && g-b > 50) mask[i] = 2;
+  }
+  const best = [null, null, null];
+  const queue = new Int32Array(mask.length);
+  for (let i=0;i<mask.length;i++) {
+    const color=mask[i];
+    if (!color) continue;
+    let head=0, tail=1, sx=0, sy=0, left=width, right=0, top=height, bottom=0;
+    queue[0]=i;
+    mask[i]=0;
+    while(head<tail) {
+      const pixel=queue[head++], x=pixel%width, y=Math.floor(pixel/width);
+      sx+=x; sy+=y;
+      left=Math.min(left,x); right=Math.max(right,x); top=Math.min(top,y); bottom=Math.max(bottom,y);
+      for (const next of [x?pixel-1:-1,x+1<width?pixel+1:-1,pixel-width,pixel+width]) {
+        if (mask[next]!==color) continue;
+        mask[next]=0;
+        queue[tail++]=next;
+      }
+    }
+    const w=right-left+1, h=bottom-top+1;
+    if(tail<9 || tail>mask.length*.08 || w/h<.4 || w/h>2.5 || tail<w*h*.45) continue;
+    if(!best[color] || tail>best[color].area) best[color]={x:sx/tail,y:sy/tail,area:tail};
+  }
+  const [,a,b]=best;
+  if(!a || !b || a.area/b.area<.25 || a.area/b.area>4 ||
+      Math.hypot(b.x-a.x,b.y-a.y)<Math.max(12,Math.sqrt(a.area)*2)) return;
+  return [a,b];
+}
+function scanVideo(width,height,now) {
+  const ratio=Math.min(width/video.videoWidth,height/video.videoHeight);
+  const w=video.videoWidth*ratio,h=video.videoHeight*ratio;
+  sample.width=192;
+  sample.height=Math.round(192*video.videoHeight/video.videoWidth);
+  scan.drawImage(video,0,0,sample.width,sample.height);
+  const pair=markerPair(scan.getImageData(0,0,sample.width,sample.height).data,sample.width,sample.height);
+  if(pair) {
+    const measured=pair.map(point=>({x:(width-w)/2+w*(point.x+.5)/sample.width,
+                                    y:(height-h)/2+h*(point.y+.5)/sample.height}));
+    anchor=measured.map((point,i)=>anchor && now-lastSeen<260 ? {
+      x:anchor[i].x+(point.x-anchor[i].x)*.65,y:anchor[i].y+(point.y-anchor[i].y)*.65
+    } : point);
+    lastSeen=now;
+    say("Tracking · lettering anchored");
+  } else if(now-lastSeen>240 || !anchor) {
+    anchor=undefined;
+    say("Searching for both markers…");
+  }
+}
+function drawLettering(a,b,time) {
+  const length=Math.hypot(b.x-a.x,b.y-a.y)*.87;
+  ctx.save();
+  ctx.translate((a.x+b.x)/2,(a.y+b.y)/2);
+  ctx.rotate(Math.atan2(b.y-a.y,b.x-a.x));
+  if (art && !motion.checked) {
+    const height=length*art.naturalHeight/art.naturalWidth;
+    const transform=ctx.getTransform();
+    const dpr=Math.min(devicePixelRatio,2);
+    artLayer.style.width=length+"px";
+    artLayer.style.height=height+"px";
+    artLayer.style.transform="translate("+ (transform.e/dpr-length/2) +"px,"+
+      (transform.f/dpr-height/2)+"px) rotate("+Math.atan2(transform.b,transform.a)+"rad)";
+    artLayer.hidden=false;
+  } else {
+    const pulse=motion.checked ? .5 : (1+Math.sin(time/410))/2;
+    ctx.font="900 80px system-ui";
+    ctx.textAlign="center"; ctx.textBaseline="middle";
+    const word="YATTAMINAS";
+    const scale=length/ctx.measureText(word).width;
+    ctx.scale(scale,scale);
+    ctx.shadowColor="#00e8ff";
+    ctx.shadowBlur=7+pulse*17;
+    ctx.fillStyle="#001c22";
+    ctx.strokeStyle="#26ebff";
+    ctx.lineWidth=2+pulse*2;
+    ctx.fillText(word,0,0);
+    ctx.strokeText(word,0,0);
+    ctx.shadowBlur=0;
+    ctx.globalAlpha=.45+pulse*.5;
+    ctx.fillStyle="#d5fffd";
+    ctx.fillText(word,0,0);
+  }
+  ctx.restore();
+}
+function drawDemo(width,height,time) {
+  const renderTime=motion.checked?0:time;
+  const cx=width*.5, cy=height*.5, lean=Math.sin(renderTime/900)*.16;
+  ctx.save();
+  ctx.translate(cx,cy);
+  ctx.rotate(lean);
+  const gradient=ctx.createLinearGradient(-height*.16,0,height*.16,0);
+  gradient.addColorStop(0,"#13151b"); gradient.addColorStop(.58,"#343842"); gradient.addColorStop(1,"#181a22");
+  ctx.fillStyle=gradient;
+  ctx.strokeStyle="#5b606d";
+  ctx.beginPath();
+  ctx.moveTo(-height*.15,-height*.42); ctx.lineTo(height*.16,-height*.42);
+  ctx.lineTo(height*.11,height*.41); ctx.lineTo(-height*.08,height*.41);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  const a={x:0,y:-height*.32}, b={x:0,y:height*.32};
+  for(const [p,c] of [[a,"#fc00df"],[b,"#27ed00"]]) {
+    ctx.fillStyle=c; ctx.fillRect(p.x-5,p.y-5,10,10);
+  }
+  drawLettering(a,b,time);
+  ctx.restore();
+}
+function frame(now) {
+  requestAnimationFrame(frame);
+  const {width,height}=canvas.getBoundingClientRect();
+  const dpr=Math.min(devicePixelRatio,2);
+  const resized=canvas.width!==Math.round(width*dpr) || canvas.height!==Math.round(height*dpr);
+  if(resized) {
+    canvas.width=Math.round(width*dpr); canvas.height=Math.round(height*dpr);
+    anchor=undefined;
+  }
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,width,height);
+  artLayer.hidden=true;
+  if(mode!=="live") drawDemo(width,height,now);
+  else if(video.readyState>=2 && video.videoWidth) {
+    if(now-lastScan>58 || resized) { scanVideo(width,height,now); lastScan=now; }
+    if(anchor) drawLettering(...anchor,now);
+  }
+}
+requestAnimationFrame(frame);
+</script>
+</html>

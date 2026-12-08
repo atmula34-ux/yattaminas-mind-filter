@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Yattaminas wearable AR and Timeline voice creation studio."><title>Yattaminas · Mind Filter</title>
+<style>
+:root{color-scheme:dark;--lime:#e4fa4c;--dim:#b9b9b2;--line:#383933;font:16px system-ui;background:#11120e;color:#f6f5ec}*{box-sizing:border-box}body{margin:0}main,header{max-width:1160px;margin:auto;padding:24px}header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--line);font-weight:900}nav{display:flex;gap:20px}a{color:inherit}nav a{text-decoration:none}.hero{display:grid;grid-template-columns:1.15fr 1fr;align-items:center;gap:28px;padding:52px 0}.eyebrow{font:700 .875rem monospace;color:var(--lime);letter-spacing:.11em}h1{font-size:clamp(3.3rem,10vw,8.3rem);line-height:.79;letter-spacing:-.09em;margin:.22em 0}h2{font-size:2rem;letter-spacing:-.045em;margin:.2em 0}.hero p,.muted{color:var(--dim);line-height:1.55}.hero p{max-width:440px}.actions{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}button,.button{font:700 1rem system-ui;color:inherit;background:#262821;border:1px solid #4e5043;padding:10px 15px;border-radius:5px;text-decoration:none;cursor:pointer}.primary{background:var(--lime);color:#141508;border-color:var(--lime)}button:disabled{opacity:.5;cursor:default}iframe{width:100%;height:380px;border:1px solid var(--line);border-radius:8px;background:#171912}.studio{display:grid;grid-template-columns:1fr 1fr;gap:16px}.panel{padding:20px;border:1px solid var(--line);border-radius:8px;background:#181a14}.panel label{display:block;margin-top:12px}textarea,select,input{font:inherit;color:inherit;background:#10110d;border:1px solid #525448;border-radius:4px;padding:9px}textarea{display:block;width:100%;margin-top:5px;resize:vertical}canvas{display:block;width:min(100%,280px);aspect-ratio:9/16;margin:12px auto;background:#111;border-radius:7px}output{display:block;min-height:1.5em;color:var(--lime)}ul{padding-left:20px}li{margin:.5rem 0;overflow-wrap:anywhere}footer{padding:24px 0;color:var(--dim)}@media(max-width:760px){.hero,.studio{grid-template-columns:1fr}.hero{padding:30px 0}iframe{height:300px}}
+</style></head><body>
+<header><strong>YATTAMINAS</strong><nav><a href="ar.html">Wearable AR</a><a href="#studio">Creator studio</a></nav></header>
+<main>
+<section class="hero"><div><div class="eyebrow">YATTAMINAS × TIMELINE</div><h1>MIND<br>FILTER</h1><p>Pulse the lettering down your pant leg. Speak a video idea, capture a filtered clip, and build a daily creation streak.</p><div class="actions"><a class="button primary" href="#studio">Start creating</a><a class="button" href="ar.html">Scan the pants</a></div></div><iframe title="Yattaminas pants AR demo" src="ar.html"></iframe></section>
+<section class="studio" id="studio">
+<div class="panel"><div class="eyebrow">CREATOR STUDIO</div><h2>Speak an idea</h2><label for="idea">Video idea</label><textarea id="idea" rows="3" placeholder="Film the lettering pulsing as I step into the light."></textarea><div class="actions"><button id="voice">Dictate</button><button id="command">Voice command</button><button id="draft" class="primary">Build draft</button></div><label for="caption">Caption</label><textarea id="caption" rows="3"></textarea><div class="actions"><button id="save">Save draft</button><button id="copy">Copy caption</button><a href="https://publish.buffer.com/" class="button" target="_blank" rel="noopener">Open Buffer</a></div><p class="muted">Say “build draft” or “save draft” in voice command mode.</p><output id="status" aria-live="polite"></output><h3 id="streak">Creation streak</h3><ul id="log"></ul></div>
+<div class="panel"><div class="eyebrow">CAMERA EFFECT</div><h2>Record a clip</h2><label for="effect">Filter</label><select id="effect"><option value="signal">Neon Signal</option><option value="echo">Timeline Echo</option><option value="original">Original</option></select><canvas id="render" width="540" height="960" aria-label="Filtered video preview"></canvas><video muted playsinline hidden></video><div class="actions"><button id="camera" class="primary">Start camera</button><button id="record" disabled>Record</button><a id="download" class="button" hidden>Download clip</a></div><output id="capture" aria-live="polite"></output><p class="muted">Clips include microphone audio if granted. Choose a caption and attach your downloaded clip in Buffer.</p></div>
+</section><footer>Yattaminas · Timeline</footer></main>
+<script>
+"use strict";
+const by = id => document.getElementById(id);
+const idea=by("idea"), caption=by("caption"), status=by("status"), capture=by("capture");
+const key="yattaminas-drafts-v1";
+let drafts=[];
+try { const saved=JSON.parse(localStorage.getItem(key)||"[]"); if(Array.isArray(saved)) drafts=saved; } catch {}
+function day(date) {
+  return [date.getFullYear(),date.getMonth()+1,date.getDate()].join("-");
+}
+function log() {
+  const list=by("log"), days=new Set(drafts.map(item=>item.day));
+  const date=new Date();
+  if(!days.has(day(date))) date.setDate(date.getDate()-1);
+  let count=0;
+  while(days.has(day(date))) {count++;date.setDate(date.getDate()-1);}
+  by("streak").textContent=count+" day creation streak";
+  list.replaceChildren(...drafts.slice(0,5).map(item=>{
+    const li=document.createElement("li"), button=document.createElement("button");
+    button.textContent=item.idea.slice(0,68);
+    button.onclick=()=>{idea.value=item.idea;caption.value=item.caption;status.textContent="Draft loaded.";};
+    li.append(button);return li;
+  }));
+}
+log();
+const Speech=window.SpeechRecognition || window.webkitSpeechRecognition;
+if(!Speech){by("voice").disabled=true;by("command").disabled=true;by("voice").title="Type or use your keyboard dictation.";}
+function listen(commandMode) {
+  const input=new Speech();
+  input.lang=navigator.language;
+  input.onresult=event=>{
+    const spoken=event.results[0][0].transcript.trim();
+    const command=spoken.toLowerCase().replace(/[.!?]+$/,"");
+    if(!commandMode) idea.value=[idea.value,spoken].filter(Boolean).join(" ");
+    else if(command==="build draft") build();
+    else if(command==="save draft") by("save").click();
+    else status.textContent="Try “build draft” or “save draft”.";
+  };
+  input.onerror=()=>{status.textContent="Dictation unavailable. Try keyboard dictation or typing.";};
+  input.onend=()=>{by("voice").disabled=by("command").disabled=false; if(status.textContent==="Listening…") status.textContent="";};
+  try{input.start();by("voice").disabled=by("command").disabled=true;status.textContent="Listening…";}catch{status.textContent="Could not start dictation.";}
+}
+by("voice").onclick=()=>listen(false);
+by("command").onclick=()=>listen(true);
+function build() {
+  if(!idea.value.trim()){status.textContent="Add a video idea first.";return;}
+  caption.value=idea.value.trim()+"\n\n#Yattaminas #Timeline";
+  status.textContent="Caption drafted. Edit it before saving.";
+}
+by("draft").onclick=build;
+by("save").onclick=()=>{
+  if(!idea.value.trim()||!caption.value.trim()){status.textContent="Add an idea and caption first.";return;}
+  const item={idea:idea.value.trim(),caption:caption.value.trim(),day:day(new Date())};
+  const next=[item,...drafts.filter(d=>d.day!==item.day||d.idea!==item.idea)].slice(0,365);
+  try{localStorage.setItem(key,JSON.stringify(next));}catch{status.textContent="This browser could not save the draft.";return;}
+  drafts=next;log();status.textContent="Saved on this device.";
+};
+by("copy").onclick=async()=>{
+  if(!caption.value.trim()){status.textContent="Add a caption first.";return;}
+  try{await navigator.clipboard.writeText(caption.value);status.textContent="Caption copied.";}
+  catch{caption.focus();caption.select();status.textContent="Caption selected. Use your device’s Copy command.";}
+};
+const video=document.querySelector("video"), canvas=by("render"), ctx=canvas.getContext("2d");
+const camera=by("camera"), record=by("record"), download=by("download");
+let stream, recorder, clipUrl, generation=0, frame;
+function closeCamera() {
+  generation++;
+  cancelAnimationFrame(frame);
+  if(recorder?.state==="recording") recorder.stop();
+  stream?.getTracks().forEach(track=>track.stop());
+  stream=undefined;video.srcObject=null;
+  record.disabled=true;camera.textContent="Start camera";
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+}
+function render(time) {
+  const w=canvas.width,h=canvas.height;
+  const ratio=Math.max(w/video.videoWidth,h/video.videoHeight);
+  const vw=video.videoWidth*ratio,vh=video.videoHeight*ratio;
+  const x=(w-vw)/2,y=(h-vh)/2;
+  const effect=by("effect").value;
+  ctx.save();
+  if(effect==="signal")ctx.filter="contrast(1.2) saturate(1.55) hue-rotate(38deg)";
+  ctx.drawImage(video,x,y,vw,vh);
+  ctx.filter="none";
+  if(effect==="signal"){
+    ctx.fillStyle="rgba(185,255,80,.14)";
+    for(let row=0;row<h;row+=13)ctx.fillRect(0,row,w,2);
+  }
+  if(effect==="echo"){
+    ctx.globalAlpha=.25;ctx.globalCompositeOperation="screen";
+    ctx.filter="hue-rotate(95deg) saturate(2)";
+    ctx.drawImage(video,x+12+Math.sin(time/300)*8,y,vw,vh);
+  }
+  ctx.restore();
+  frame=requestAnimationFrame(render);
+}
+camera.onclick=async()=>{
+  if(stream){closeCamera();capture.textContent="Camera stopped.";return;}
+  if(!navigator.mediaDevices?.getUserMedia){capture.textContent="Open over HTTPS or localhost.";return;}
+  const attempt=++generation;
+  camera.disabled=true;
+  try{
+    let granted;
+    try{granted=await navigator.mediaDevices.getUserMedia({video:true,audio:true});}
+    catch{granted=await navigator.mediaDevices.getUserMedia({video:true,audio:false});}
+    if(attempt!==generation){granted.getTracks().forEach(track=>track.stop());return;}
+    stream=granted;video.srcObject=stream;await video.play();
+    if(attempt!==generation)return;
+    camera.textContent="Stop camera";
+    record.disabled=!(window.MediaRecorder&&canvas.captureStream);
+    capture.textContent=record.disabled?"Recording is unavailable in this browser.":stream.getAudioTracks().length?"Camera and microphone ready.":"Camera ready · silent clips.";
+    frame=requestAnimationFrame(render);
+  }catch{if(attempt===generation){closeCamera();capture.textContent="Camera unavailable. Check browser permissions.";}}
+  finally{camera.disabled=false;}
+};
+record.onclick=()=>{
+  if(recorder?.state==="recording"){recorder.stop();return;}
+  if(!stream)return;
+  const media=canvas.captureStream(24);
+  stream.getAudioTracks().forEach(track=>media.addTrack(track));
+  const videoTrack=media.getVideoTracks()[0], chunks=[];
+  const mimeType=["video/mp4","video/webm;codecs=vp8,opus","video/webm"].find(type=>MediaRecorder.isTypeSupported(type));
+  try{
+    recorder=new MediaRecorder(media,mimeType?{mimeType}:{});
+    const current=recorder;
+    current.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
+    current.onerror=()=>{videoTrack.stop();capture.textContent="Recording failed.";record.textContent="Record";};
+    current.onstop=()=>{
+      videoTrack.stop();record.textContent="Record";
+      if(!chunks.length)return;
+      if(clipUrl) URL.revokeObjectURL(clipUrl);
+      const type=current.mimeType||chunks[0].type;
+      clipUrl=URL.createObjectURL(new Blob(chunks,{type}));
+      download.href=clipUrl;download.download="yattaminas-mind-filter."+(type.includes("mp4")?"mp4":"webm");download.hidden=false;
+      capture.textContent="Clip ready to download.";
+    };
+    current.start();record.textContent="Stop recording";capture.textContent="Recording…";
+  }catch{videoTrack.stop();capture.textContent="Could not start recording.";}
+};
+window.addEventListener("pagehide",()=>{closeCamera();if(clipUrl)URL.revokeObjectURL(clipUrl);});
+</script></body></html>
